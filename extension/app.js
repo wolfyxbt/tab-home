@@ -64,6 +64,12 @@ const STRINGS = {
     confirmRemoveFav: 'Remove this from favorites?',
     alreadyAdded: 'Already in favorites',
     saveFailed: 'Save failed (storage may be full)',
+    exportFav: 'Export favorites', importFav: 'Import favorites',
+    exported: (n) => `Exported ${n} favorite${n !== 1 ? 's' : ''}`,
+    imported: (n) => `Imported ${n} favorite${n !== 1 ? 's' : ''}`,
+    nothingToExport: 'No favorites to export',
+    importInvalid: 'Not a tab-home backup file',
+    confirmImport: (cur, n) => `Replace your current ${cur} favorites with the ${n} in this file?`,
     favoriteUpdated: 'Favorite updated', tabClosed: 'Tab closed',
     allTabsClosed: 'All tabs closed. Fresh start.',
     closedExtras: 'Closed duplicate tab-home tabs',
@@ -100,6 +106,12 @@ const STRINGS = {
     confirmRemoveFav: '确定要取消收藏此网址吗？',
     alreadyAdded: '已经收藏过了',
     saveFailed: '保存失败（存储可能已满）',
+    exportFav: '导出收藏', importFav: '导入收藏',
+    exported: (n) => `已导出 ${n} 个收藏`,
+    imported: (n) => `已导入 ${n} 个收藏`,
+    nothingToExport: '还没有收藏可以导出',
+    importInvalid: '这不是 tab-home 的备份文件',
+    confirmImport: (cur, n) => `用文件里的 ${n} 个收藏替换当前的 ${cur} 个吗？`,
     favoriteUpdated: '收藏已更新', tabClosed: '标签已关闭',
     allTabsClosed: '所有标签已关闭。重新开始。',
     closedExtras: '已关闭重复的 tab-home',
@@ -207,6 +219,8 @@ function applyStaticI18n() {
 
   // Footer stat
   set('.stat-label', 'statTabs');
+  set('#exportFavoritesBtn', 'exportFav');
+  set('#importFavoritesBtn', 'importFav');
 
   // tab-out duplicate banner — only the suffix and button label
   // (the count number lives in #tabOutDupeCount and is set by JS)
@@ -581,6 +595,95 @@ async function isFavorited(url) {
   const favorites = await getFavorites();
   return favorites.some(f => f.url === url);
 }
+
+/* ----------------------------------------------------------------
+   FAVORITES BACKUP — export to / import from a JSON file
+
+   Chrome derives an unpacked extension's id from its folder path, so
+   moving or renaming the folder starts with empty storage. A backup
+   file is how favorites survive that.
+   ---------------------------------------------------------------- */
+async function exportFavorites() {
+  const favorites = await getFavorites();
+  if (favorites.length === 0) { showToast(t('nothingToExport')); return; }
+
+  const backup = {
+    app: 'tab-home',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    favoriteColumns,
+    favorites,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `tab-home-favorites-${backup.exportedAt.slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  showToast(t('exported', favorites.length));
+}
+
+/**
+ * Parse a backup file into { favorites, favoriteColumns }, or null if it
+ * isn't one. Keeps only known fields with safe values, because favorites
+ * are rendered into HTML.
+ */
+function parseBackup(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!data || data.app !== 'tab-home' || !Array.isArray(data.favorites)) return null;
+
+  const safeImage = (v) => typeof v === 'string' && /^(data:|https?:)[^"<>\s]*$/i.test(v);
+  const ids = new Set();
+  const favorites = [];
+  data.favorites.forEach((f, i) => {
+    if (!f || typeof f.url !== 'string') return;
+    try { if (new URL(f.url).protocol === 'javascript:') return; } catch { return; }
+
+    let id = String(f.id ?? '');
+    if (!/^[\w-]+$/.test(id) || ids.has(id)) id = `${Date.now()}-${i}`;
+    ids.add(id);
+
+    const fav = { id, url: f.url, title: typeof f.title === 'string' ? f.title : f.url };
+    if (typeof f.addedAt === 'string') fav.addedAt = f.addedAt;
+    if (Number.isInteger(f.slot) && f.slot >= 0 && f.slot < SLOT_UPPER_BOUND) fav.slot = f.slot;
+    if (safeImage(f.customLogo)) fav.customLogo = f.customLogo;
+    if (safeImage(f.iconUrl))    fav.iconUrl    = f.iconUrl;
+    favorites.push(fav);
+  });
+  return favorites.length ? { favorites, favoriteColumns: data.favoriteColumns } : null;
+}
+
+async function importFavorites(file) {
+  const backup = parseBackup(await file.text());
+  if (!backup) { showToast(t('importInvalid')); return; }
+
+  const current = await getFavorites();
+  if (current.length > 0) {
+    const ok = await showConfirm({ message: t('confirmImport', current.length, backup.favorites.length) });
+    if (!ok) return;
+  }
+
+  try {
+    applyFavoriteColumns(backup.favoriteColumns);
+    await chrome.storage.local.set({ favorites: backup.favorites, favoriteColumns });
+    await migrateAwayFromFolders();   // assigns slots that are missing or collide
+  } catch (err) {
+    console.error('[wolfy] import failed:', err);
+    await loadFavoriteColumns();
+    showToast(t('saveFailed'));
+    return;
+  }
+  await renderDashboard();
+  showToast(t('imported', backup.favorites.length));
+}
+
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'importFavoritesInput') return;
+  const file = e.target.files && e.target.files[0];
+  if (file) await importFavorites(file);
+  e.target.value = '';   // allow picking the same file again
+});
 
 /* ----------------------------------------------------------------
    UI HELPERS
@@ -1376,7 +1479,7 @@ async function renderFavoritesColumn() {
 
 function renderFavoriteItem(fav) {
   const safeUrl   = (fav.url || '').replace(/"/g, '&quot;');
-  const safeTitle = (fav.title || fav.url || '').replace(/"/g, '&quot;');
+  const safeTitle = (fav.title || fav.url || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
   let imgHtml = '';
   if (fav.customLogo) {
@@ -1657,6 +1760,16 @@ document.addEventListener('click', async (e) => {
   // ---- Theme toggle (light / dark) ----
   if (action === 'toggle-theme') {
     await toggleTheme();
+    return;
+  }
+
+  // ---- Favorites: backup ----
+  if (action === 'export-favorites') {
+    await exportFavorites();
+    return;
+  }
+  if (action === 'import-favorites') {
+    document.getElementById('importFavoritesInput').click();
     return;
   }
 
