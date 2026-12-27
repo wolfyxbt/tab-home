@@ -22,6 +22,12 @@
    creating a grid with billions of empty cells. */
 const SLOT_UPPER_BOUND = 10000;
 
+/* Cards per row in the favorites grid. Chosen by the user, never derived
+   from the window width — that's what keeps cards in place on resize. */
+const FAV_COLS_DEFAULT = 9;
+const FAV_COLS_MIN = 4;
+const FAV_COLS_MAX = 20;
+
 
 /* ----------------------------------------------------------------
    I18N — String table with simple t() lookup
@@ -38,6 +44,7 @@ const STRINGS = {
     titlePlaceholder: 'Title (optional)',
     favoritesEmpty: 'Nothing pinned yet. Click + to add a URL, or star a tab on the right.',
     addAFavorite: 'Add a favorite',
+    colsLabel: 'Icons per row', colsDec: 'Fewer icons per row', colsInc: 'More icons per row',
     edit: 'Edit', remove: 'Remove', moreActions: 'More',
     rightNow: 'Right now', openTabs: 'Open tabs', pinned: 'Pinned',
     nTabsCount: (n) => `${n} tab${n !== 1 ? 's' : ''}`,
@@ -73,6 +80,7 @@ const STRINGS = {
     titlePlaceholder: '标题（可选）',
     favoritesEmpty: '还没有收藏。点击 + 添加链接，或在右侧给标签页标星。',
     addAFavorite: '添加收藏',
+    colsLabel: '每行图标数', colsDec: '每行少放一个', colsInc: '每行多放一个',
     edit: '编辑', remove: '删除', moreActions: '更多',
     rightNow: '正在打开', openTabs: '当前标签', pinned: '已固定',
     nTabsCount: (n) => `${n} 个标签`,
@@ -177,6 +185,9 @@ function applyStaticI18n() {
   // Favorites column
   set('.favorites-column .section-header h2', 'favorites');
   set('#favoritesAddToggle', 'addAFavorite', 'title');
+  set('#favoritesCols', 'colsLabel', 'title');
+  set('#favoritesColsDec', 'colsDec', 'title');
+  set('#favoritesColsInc', 'colsInc', 'title');
   set('#favoritesUrlLabel', 'urlLabel');
   set('#favoritesTitleLabel', 'titleLabel');
   set('#favoritesUrlInput', 'titlePlaceholder' /*unused below for url*/, 'placeholder'); // overridden next line
@@ -422,9 +433,25 @@ async function closeTabOutDupes() {
 
    `slot` is an explicit grid index. New favorites are placed at the
    first empty slot. Deleting a card leaves a gap so the rest don't
-   shift around. The visible column count can change with screen width;
-   cards just reflow into different (row, col) positions while keeping
-   their slot index. */
+   shift around. The grid has a fixed number of columns (favoriteColumns),
+   so a slot always maps to the same row and column at any window size. */
+
+let favoriteColumns = FAV_COLS_DEFAULT;
+
+function applyFavoriteColumns(value) {
+  const n = Number.isInteger(value) ? value : FAV_COLS_DEFAULT;
+  favoriteColumns = Math.min(FAV_COLS_MAX, Math.max(FAV_COLS_MIN, n));
+  document.documentElement.style.setProperty('--fav-cols', favoriteColumns);
+  document.getElementById('favoritesColsValue').textContent = favoriteColumns;
+  document.getElementById('favoritesColsDec').disabled = favoriteColumns <= FAV_COLS_MIN;
+  document.getElementById('favoritesColsInc').disabled = favoriteColumns >= FAV_COLS_MAX;
+}
+
+async function loadFavoriteColumns() {
+  let saved;
+  try { ({ favoriteColumns: saved } = await chrome.storage.local.get('favoriteColumns')); } catch {}
+  applyFavoriteColumns(saved);
+}
 
 async function getFavorites() {
   const { favorites = [] } = await chrome.storage.local.get('favorites');
@@ -1322,8 +1349,8 @@ async function renderFavoritesColumn() {
     }
     empty.style.display = 'none';
 
-    // Render slots from 0 up to maxSlot + a trailing buffer of empty cells
-    // (so users always have somewhere to drop when reordering near the end).
+    // Render every row up to the last card, plus one empty row (so users
+    // always have somewhere to drop when reordering near the end).
     const bySlot = new Map();
     let maxSlot = -1;
     for (const it of items) {
@@ -1331,8 +1358,8 @@ async function renderFavoritesColumn() {
       bySlot.set(s, it);
       if (s > maxSlot) maxSlot = s;
     }
-    const TRAILING_EMPTY_BUFFER = 9;   // ~one extra row of drop targets
-    const totalSlots = maxSlot + 1 + TRAILING_EMPTY_BUFFER;
+    const usedRows   = Math.ceil((maxSlot + 1) / favoriteColumns);
+    const totalSlots = (usedRows + 1) * favoriteColumns;
 
     let html = '';
     for (let i = 0; i < totalSlots; i++) {
@@ -1630,6 +1657,14 @@ document.addEventListener('click', async (e) => {
   // ---- Theme toggle (light / dark) ----
   if (action === 'toggle-theme') {
     await toggleTheme();
+    return;
+  }
+
+  // ---- Favorites: change the number of cards per row ----
+  if (action === 'favorite-cols-dec' || action === 'favorite-cols-inc') {
+    applyFavoriteColumns(favoriteColumns + (action === 'favorite-cols-inc' ? 1 : -1));
+    await chrome.storage.local.set({ favoriteColumns });
+    await renderFavoritesColumn();
     return;
   }
 
@@ -2394,6 +2429,11 @@ if (chrome.tabs && chrome.tabs.onCreated) {
 if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
+    // Column count changed in another tab-home tab
+    if (changes.favoriteColumns && changes.favoriteColumns.newValue !== favoriteColumns) {
+      applyFavoriteColumns(changes.favoriteColumns.newValue);
+      renderFavoritesColumn();
+    }
     if (!changes.favorites) return;
     if (_suppressFavReRender) return;   // local iconUrl batch write — skip
     renderFavoritesColumn();
@@ -2407,6 +2447,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 (async () => {
   await loadLang();
   await loadTheme();
+  await loadFavoriteColumns();
   await migrateAwayFromFolders();
   applyStaticI18n();
   await renderDashboard();

@@ -833,7 +833,10 @@ footer {
    the viewport. There's no hard cap on favorite count anymore. */
 .favorites-column {
   flex: 1 1 50%;
-  min-width: 0;
+  /* In narrow windows, take space from the open-tabs side before letting
+     cards get too small to recognise. */
+  min-width: min(calc(var(--fav-cols, 9) * 52px + 12px), 65%);
+  container: favorites / inline-size;
   overflow-y: auto;
   padding-right: 4px;
   display: flex;
@@ -853,6 +856,40 @@ footer {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+/* Cards-per-row stepper: − 9 + */
+.favorites-cols {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 24px;
+  border: 1px solid var(--warm-gray);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.favorites-cols-btn {
+  background: none;
+  border: none;
+  width: 20px;
+  height: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.favorites-cols-btn:hover:not(:disabled) { color: var(--accent-amber); }
+.favorites-cols-btn:disabled { opacity: 0.35; cursor: default; }
+
+.favorites-cols-value {
+  min-width: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .favorites-add-btn {
@@ -1069,15 +1106,19 @@ footer {
   color: white;
 }
 
-/* Square grid — cards sit flush with no gaps, no borders. */
+/* Square grid — cards sit flush with no gaps, no borders.
+   The column count is fixed (--fav-cols, set by app.js) and never derived
+   from the window width: resizing scales the cards, so each one keeps its
+   row and column. Below 40px per card the column scrolls sideways. */
 .favorites-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  grid-template-columns: repeat(var(--fav-cols, 9), minmax(40px, 1fr));
   gap: 0;
 }
 
 .favorite-item {
   position: relative;
+  min-width: 0;
   aspect-ratio: 1 / 1;
   display: flex;
   flex-direction: column;
@@ -1113,7 +1154,7 @@ footer {
   background: rgba(200, 113, 58, 0.18);
 }
 
-/* Empty grid cells fill the rest of the 9×9. Invisible by default;
+/* Empty grid cells fill gaps and the trailing rows. Invisible by default;
    subtle wash on hover during drag so the user can see drop targets. */
 .favorite-slot-empty {
   aspect-ratio: 1 / 1;
@@ -1145,6 +1186,13 @@ body.dragging-favorite .favorite-slot-empty.drop-target {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Small cells (laptop / narrow windows): tighten spacing so cards stay square. */
+@container favorites (max-width: 700px) {
+  .favorite-item { padding: 3px 2px; gap: 3px; }
+  .favorite-title { font-size: 10px; }
+  .favorite-favicon { width: 56%; border-radius: 6px; }
 }
 
 /* Single 3-dot menu button at the top-right of each card.
