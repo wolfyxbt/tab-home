@@ -61,6 +61,12 @@
       <div class="section-header">
         <h2>Favorites</h2>
         <div class="section-line"></div>
+        <!-- Cards per row. Fixed regardless of window size, so cards never reflow. -->
+        <div class="favorites-cols" id="favoritesCols">
+          <button class="favorites-cols-btn" id="favoritesColsDec" data-action="favorite-cols-dec">−</button>
+          <span class="favorites-cols-value" id="favoritesColsValue"></span>
+          <button class="favorites-cols-btn" id="favoritesColsInc" data-action="favorite-cols-inc">+</button>
+        </div>
         <button class="favorites-add-btn" id="favoritesAddToggle" data-action="toggle-favorite-form" title="Add a favorite">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
         </button>
